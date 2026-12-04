@@ -137,4 +137,29 @@ client.on("messageCreate", async (message) => {
   }
 });
 
+async function diagnoseAppyMessage(message, eventName) {
+  if (message.channelId !== TARGET_CHANNEL_ID) return;
+
+  const text = getMessageText(message);
+
+  console.log("\n===== APPY DIAGNOSTIC =====");
+  console.log("Event:", eventName);
+  console.log("Author:", message.author?.tag);
+  console.log("Webhook:", message.webhookId || "No");
+  console.log("Content length:", message.content?.length || 0);
+  console.log("Embeds:", message.embeds.length);
+  console.log("Accepted:", /submission has been accepted successfully/i.test(text));
+  console.log("UserId found:", /\bUserId\s*:\s*`?\d{17,20}/i.test(text));
+  console.log("License question found:", /Licen[țt]e\s+de[țt]inute/i.test(text));
+  console.log("===========================\n");
+}
+
+client.on("messageCreate", message => {
+  diagnoseAppyMessage(message, "messageCreate");
+});
+
+client.on("messageUpdate", (oldMessage, newMessage) => {
+  diagnoseAppyMessage(newMessage, "messageUpdate");
+});
+
 client.login(TOKEN);
