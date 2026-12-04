@@ -59,7 +59,6 @@ const client = new Client({
   ]
 });
 
-// Prevent duplicate processing during this process lifetime
 const processedMessages = new Set();
 
 // ==========================================
@@ -67,9 +66,7 @@ const processedMessages = new Set();
 // ==========================================
 
 function getMessageText(message) {
-  const parts = [];
-
-  parts.push(message.content || "");
+  const parts = [message.content || ""];
 
   for (const embed of message.embeds || []) {
     parts.push(embed.title || "");
@@ -87,7 +84,7 @@ function getMessageText(message) {
 }
 
 // ==========================================
-// EXTRACT DISCORD USER ID
+// EXTRACT USER ID
 // ==========================================
 
 function extractUserId(text) {
@@ -104,14 +101,17 @@ function extractUserId(text) {
 
 function extractLicenseAnswer(text) {
   const match = text.match(
-    /(?:^|\n)\s*(?:#{1,6}\s*)?(?:\*\*)?5\.(?:\*\*)?\s*(?:\*\*)?Licen[țt]e\s+de[țt]inute\s*:\s*([\s\S]*?)(?=\n\s*(?:#{1,6}\s*)?(?:\*\*)?6\.(?:\*\*)?|\n\s*(?:\*\*)?Submission stats|\n\s*UserId\s*:|$)/i
+    /^\s*#{1,6}\s*\*\*?5\.\*\*?\s*Licen[țt]e\s+de[țt]inute\s*:\s*([\s\S]*?)(?=^\s*#{1,6}\s*\*\*?6\.\*\*?|^\s*\*\*Submission stats\*\*|^\s*Submission stats|$)/mi
   );
 
-  if (!match) return null;
+  if (!match) {
+    return null;
+  }
 
   return match[1]
     .replace(/&#x20;/gi, " ")
     .replace(/&nbsp;/gi, " ")
+    .replace(/<[^>]*>/g, " ")
     .replace(/[`*_~]/g, "")
     .trim();
 }
@@ -138,12 +138,18 @@ function isAcceptedApplication(text) {
 }
 
 // ==========================================
-// PROCESS APPY APPLICATION
+// PROCESS APPLICATION
 // ==========================================
 
 async function processApplication(message, eventName) {
-  if (message.channelId !== CHANNEL_ID) return;
-  if (!message.guild) return;
+  if (message.channelId !== CHANNEL_ID) {
+    return;
+  }
+
+  if (!message.guild) {
+    console.log("[INFO] Message is not from a server.");
+    return;
+  }
 
   const text = getMessageText(message);
 
@@ -151,7 +157,7 @@ async function processApplication(message, eventName) {
   console.log("Event:", eventName);
   console.log("Message ID:", message.id);
   console.log("Author:", message.author?.tag || "Unknown");
-  console.log("Webhook:", message.webhookId || "No");
+  console.log("Webhook ID:", message.webhookId || "No");
   console.log("Content length:", message.content?.length || 0);
   console.log("Embeds:", message.embeds.length);
   console.log("Accepted:", isAcceptedApplication(text));
@@ -159,19 +165,17 @@ async function processApplication(message, eventName) {
   console.log("License question found:", Boolean(extractLicenseAnswer(text)));
   console.log("=====================================");
 
-  // Check accepted status
   if (!isAcceptedApplication(text)) {
     console.log("[INFO] Not an accepted application.");
     return;
   }
 
-  // Prevent duplicate processing
   if (processedMessages.has(message.id)) {
-    console.log("[INFO] Message already processed.");
+    console.log("[INFO] Already processed.");
     return;
   }
 
-  // Extract applicant ID
+  // Extract applicant
   const userId = extractUserId(text);
 
   if (!userId) {
@@ -179,20 +183,18 @@ async function processApplication(message, eventName) {
     return;
   }
 
-  // Extract license answer
+  // Extract license
   const answer = extractLicenseAnswer(text);
 
   if (!answer) {
-    console.log("[ERROR] Question 5 answer not found.");
+    console.log("[ERROR] Question 5 not found.");
     return;
   }
 
-  console.log("[INFO] Applicant ID:", userId);
-  console.log("[INFO] License answer:", answer);
-
-  // Detect licenses
   const licenses = detectLicenses(answer);
 
+  console.log("[INFO] Applicant ID:", userId);
+  console.log("[INFO] License answer:", answer);
   console.log("[INFO] HS selected:", licenses.hs);
   console.log("[INFO] Heli selected:", licenses.heli);
 
@@ -203,12 +205,10 @@ async function processApplication(message, eventName) {
   }
 
   try {
-    // Fetch Discord member
     const member = await message.guild.members.fetch(userId);
 
     const rolesToAdd = [];
 
-    // HS role
     if (
       licenses.hs &&
       !member.roles.cache.has(ROLES.HS)
@@ -216,7 +216,6 @@ async function processApplication(message, eventName) {
       rolesToAdd.push(ROLES.HS);
     }
 
-    // Heli role
     if (
       licenses.heli &&
       !member.roles.cache.has(ROLES.HELI)
@@ -224,43 +223,51 @@ async function processApplication(message, eventName) {
       rolesToAdd.push(ROLES.HELI);
     }
 
-    // No new roles required
     if (rolesToAdd.length === 0) {
       console.log("[INFO] Member already has required roles.");
       processedMessages.add(message.id);
       return;
     }
 
-    // Assign roles
     await member.roles.add(
       rolesToAdd,
-      "Appy application accepted - automatic license assignment"
+      "Appy accepted application - automatic license assignment"
     );
 
     console.log("[SUCCESS] Roles assigned!");
     console.log("[SUCCESS] Member:", member.user.tag);
     console.log("[SUCCESS] User ID:", userId);
-
-    if (licenses.hs) {
-      console.log("[SUCCESS] HS license detected.");
-    }
-
-    if (licenses.heli) {
-      console.log("[SUCCESS] Heli license detected.");
-    }
+    console.log("[SUCCESS] Roles:", rolesToAdd.join(", "));
 
     processedMessages.add(message.id);
 
   } catch (error) {
-    console.error("[ERROR] Could not assign roles:", error);
+    console.error("[ERROR] Role assignment failed:", error);
   }
 }
 
 // ==========================================
-// NEW MESSAGE EVENT
+// GLOBAL MESSAGE DIAGNOSTIC
 // ==========================================
 
 client.on("messageCreate", async (message) => {
+  // Log messages from all channels to identify
+  // whether the bot receives Discord messages.
+
+  console.log("\n===== GLOBAL MESSAGE TEST =====");
+  console.log("Channel ID:", message.channelId);
+  console.log("Author:", message.author?.tag || "Unknown");
+  console.log("Webhook ID:", message.webhookId || "No");
+  console.log("Is bot:", message.author?.bot ?? "Unknown");
+  console.log("Content length:", message.content?.length || 0);
+  console.log("Embeds:", message.embeds.length);
+  console.log("===============================\n");
+
+  if (message.channelId !== CHANNEL_ID) {
+    console.log("[INFO] Message ignored: different channel.");
+    return;
+  }
+
   try {
     await processApplication(message, "messageCreate");
   } catch (error) {
@@ -269,7 +276,7 @@ client.on("messageCreate", async (message) => {
 });
 
 // ==========================================
-// MESSAGE UPDATE EVENT
+// MESSAGE UPDATE
 // ==========================================
 
 client.on("messageUpdate", async (oldMessage, newMessage) => {
@@ -277,6 +284,8 @@ client.on("messageUpdate", async (oldMessage, newMessage) => {
     if (newMessage.partial) {
       newMessage = await newMessage.fetch();
     }
+
+    console.log("[INFO] Message updated:", newMessage.channelId);
 
     await processApplication(newMessage, "messageUpdate");
 
@@ -305,12 +314,12 @@ process.on("SIGTERM", () => {
   console.log("[SYSTEM] Received SIGTERM.");
 });
 
-process.on("uncaughtException", (error) => {
-  console.error("[SYSTEM] Uncaught exception:", error);
-});
-
 process.on("unhandledRejection", (error) => {
   console.error("[SYSTEM] Unhandled rejection:", error);
+});
+
+process.on("uncaughtException", (error) => {
+  console.error("[SYSTEM] Uncaught exception:", error);
 });
 
 // ==========================================
