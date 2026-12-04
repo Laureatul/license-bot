@@ -1,165 +1,267 @@
+
 require("dotenv").config();
+
 const {
   Client,
   GatewayIntentBits,
-  Partials,
+  Partials
 } = require("discord.js");
 
-const TOKEN = process.env.DISCORD_TOKEN;
-const TARGET_CHANNEL_ID = process.env.APPY_CHANNEL_ID || "1549472600734965861";
+// ==========================================
+// CONFIGURARE
+// ==========================================
 
-const ROLE_IDS = {
-  HS: process.env.HS_ROLE_ID || "1578396182307151983",
-  HELI: process.env.HELI_ROLE_ID || "1578396325060411473",
+const TOKEN = process.env.TOKEN;
+
+const CHANNEL_ID = "1549472600734965861";
+
+const ROLES = {
+  HS: "1578396182307151983",
+  HELI: "1578396325060411473"
 };
 
 if (!TOKEN) {
-  console.error("Missing DISCORD_TOKEN environment variable.");
+  console.error("[ERROR] TOKEN is missing in Railway Variables!");
   process.exit(1);
 }
+
+// ==========================================
+// DISCORD CLIENT
+// ==========================================
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.MessageContent
   ],
-  partials: [Partials.Channel, Partials.Message],
+  partials: [
+    Partials.Channel,
+    Partials.Message
+  ]
 });
 
+// Prevent processing the same message twice.
+const processedMessages = new Set();
+
+// ==========================================
+// EXTRACT MESSAGE CONTENT
+// ==========================================
+
 function getMessageText(message) {
-  const parts = [message.content || ""];
+  const parts = [];
+
+  parts.push(message.content || "");
 
   for (const embed of message.embeds || []) {
-    parts.push(embed.title || "", embed.description || "");
+    parts.push(embed.title || "");
+    parts.push(embed.description || "");
+
     for (const field of embed.fields || []) {
-      parts.push(field.name || "", field.value || "");
+      parts.push(field.name || "");
+      parts.push(field.value || "");
     }
-    if (embed.footer?.text) parts.push(embed.footer.text);
+
+    parts.push(embed.footer?.text || "");
   }
 
   return parts.join("\n");
 }
 
+// ==========================================
+// EXTRACT DISCORD USER ID
+// ==========================================
+
 function extractUserId(text) {
-  // Example: UserId: `1562477969509847197`
-  const match = text.match(/\bUserId\s*:\s*`?(\d{17,20})`?/i);
-  return match?.[1] || null;
-}
-
-function extractLicenseAnswer(text) {
-  // Match the answer after question 5 and stop before question 6 or Submission stats.
   const match = text.match(
-    /(?:^|\n)\s*(?:#{1,6}\s*)?\*\*?5\.?\*\*?\s*Licen[țt]e\s+de[țt]inute\s*:\s*([\s\S]*?)(?=\n\s*(?:(?:#{1,6}\s*)?\*\*?6\.?\*\*?)|Submission stats|$)/i
+    /\bUserId\s*:\s*`?(\d{17,20})`?/i
   );
 
-  if (match?.[1]) return match[1].trim();
-
-  // Fallback for embed/plain-text formatting without Markdown heading markers.
-  const fallback = text.match(
-    /(?:^|\n)\s*5\.\s*Licen[țt]e\s+de[țt]inute\s*:\s*([\s\S]*?)(?=\n\s*6\.|Submission stats|$)/i
-  );
-  return fallback?.[1]?.trim() || null;
+  return match ? match[1] : null;
 }
 
-function parseLicenses(answer) {
-  const normalized = answer
-    .replace(/[`*_~]/g, " ")
-    .replace(/&nbsp;|&#x20;/gi, " ")
-    .trim()
-    .toLowerCase();
+// ==========================================
+// EXTRACT LICENSE ANSWER
+// ==========================================
+
+function extractLicenses(text) {
+  const match = text.match(
+    /(?:^|\n)\s*(?:#{1,6}\s*)?\*\*5\.\*\*\s*Licen[țt]e\s+de[țt]inute\s*:\s*([\s\S]*?)(?=\n\s*(?:#{1,6}\s*)?\*\*6\.|\n\s*\*\*Submission stats\*\*|$)/i
+  );
+
+  if (!match) {
+    return null;
+  }
+
+  return match[1]
+    .replace(/&#x20;/gi, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/[`*_~]/g, "")
+    .trim();
+}
+
+// ==========================================
+// DETECT LICENSES
+// ==========================================
+
+function detectLicenses(answer) {
+  const normalized = answer.toLowerCase();
 
   return {
     hs: /\bhs\b/i.test(normalized),
-    heli: /\bheli\b/i.test(normalized),
+    heli: /\bheli\b/i.test(normalized)
   };
 }
 
-function isAcceptedSubmission(text) {
-  return /submission has been accepted successfully/i.test(text);
-}
+// ==========================================
+// PROCESS APPY APPLICATION
+// ==========================================
 
-client.once("ready", () => {
-  console.log(`Logged in as ${client.user.tag}`);
-  console.log(`Watching Appy channel: ${TARGET_CHANNEL_ID}`);
-});
-
-client.on("messageCreate", async (message) => {
-  try {
-    if (message.channelId !== TARGET_CHANNEL_ID) return;
-    if (!message.guild) return;
-
-    const text = getMessageText(message);
-
-    if (!isAcceptedSubmission(text)) return;
-
-    const userId = extractUserId(text);
-    const answer = extractLicenseAnswer(text);
-
-    if (!userId) {
-      console.warn(`Accepted Appy message ${message.id}: UserId not found.`);
-      return;
-    }
-
-    if (!answer) {
-      console.warn(`Accepted Appy message ${message.id}: question 5 answer not found.`);
-      return;
-    }
-
-    const licenses = parseLicenses(answer);
-    if (!licenses.hs && !licenses.heli) {
-      console.log(`No HS/Heli license selected for applicant ${userId}.`);
-      return;
-    }
-
-    const member = await message.guild.members.fetch(userId);
-
-    const rolesToAdd = [];
-    if (licenses.hs && !member.roles.cache.has(ROLE_IDS.HS)) {
-      rolesToAdd.push(ROLE_IDS.HS);
-    }
-    if (licenses.heli && !member.roles.cache.has(ROLE_IDS.HELI)) {
-      rolesToAdd.push(ROLE_IDS.HELI);
-    }
-
-    if (rolesToAdd.length === 0) {
-      console.log(`Applicant ${userId} already has the required license role(s).`);
-      return;
-    }
-
-    await member.roles.add(rolesToAdd, "Appy application accepted; license answer matched.");
-    console.log(
-      `Added ${rolesToAdd.join(", ")} to ${member.user.tag} (${userId}).`
-    );
-  } catch (error) {
-    console.error("Could not process Appy submission:", error);
-  }
-});
-
-async function diagnoseAppyMessage(message, eventName) {
-  if (message.channelId !== TARGET_CHANNEL_ID) return;
+async function processApplication(message, eventName) {
+  if (message.channelId !== CHANNEL_ID) return;
+  if (!message.guild) return;
 
   const text = getMessageText(message);
 
-  console.log("\n===== APPY DIAGNOSTIC =====");
+  // Diagnostic information
+  console.log("\n========== APPY DIAGNOSTIC ==========");
   console.log("Event:", eventName);
-  console.log("Author:", message.author?.tag);
+  console.log("Message ID:", message.id);
+  console.log("Author:", message.author?.tag || "Unknown");
   console.log("Webhook:", message.webhookId || "No");
   console.log("Content length:", message.content?.length || 0);
   console.log("Embeds:", message.embeds.length);
-  console.log("Accepted:", /submission has been accepted successfully/i.test(text));
-  console.log("UserId found:", /\bUserId\s*:\s*`?\d{17,20}/i.test(text));
-  console.log("License question found:", /Licen[țt]e\s+de[țt]inute/i.test(text));
-  console.log("===========================\n");
+  console.log(
+    "Accepted:",
+    /submission has been accepted successfully/i.test(text)
+  );
+  console.log("=====================================");
+
+  // Only process accepted applications
+  if (!/submission has been accepted successfully/i.test(text)) {
+    console.log("[INFO] Not an accepted application.");
+    return;
+  }
+
+  // Prevent duplicate processing
+  if (processedMessages.has(message.id)) {
+    console.log("[INFO] Message already processed.");
+    return;
+  }
+
+  // Extract applicant ID
+  const userId = extractUserId(text);
+
+  if (!userId) {
+    console.log("[ERROR] UserId not found!");
+    return;
+  }
+
+  console.log("[INFO] Applicant ID:", userId);
+
+  // Extract question 5
+  const answer = extractLicenses(text);
+
+  if (!answer) {
+    console.log("[ERROR] Question 5 not found!");
+    return;
+  }
+
+  console.log("[INFO] License answer:", answer);
+
+  // Detect selected licenses
+  const licenses = detectLicenses(answer);
+
+  console.log("[INFO] HS selected:", licenses.hs);
+  console.log("[INFO] Heli selected:", licenses.heli);
+
+  if (!licenses.hs && !licenses.heli) {
+    console.log("[INFO] No supported license selected.");
+    processedMessages.add(message.id);
+    return;
+  }
+
+  try {
+    // Fetch Discord member
+    const member = await message.guild.members.fetch(userId);
+
+    const rolesToAdd = [];
+
+    if (
+      licenses.hs &&
+      !member.roles.cache.has(ROLES.HS)
+    ) {
+      rolesToAdd.push(ROLES.HS);
+    }
+
+    if (
+      licenses.heli &&
+      !member.roles.cache.has(ROLES.HELI)
+    ) {
+      rolesToAdd.push(ROLES.HELI);
+    }
+
+    if (rolesToAdd.length === 0) {
+      console.log("[INFO] Member already has required roles.");
+      processedMessages.add(message.id);
+      return;
+    }
+
+    // Assign roles
+    await member.roles.add(
+      rolesToAdd,
+      "Appy application accepted - automatic license assignment"
+    );
+
+    console.log("[SUCCESS] Roles assigned!");
+    console.log("Member:", member.user.tag);
+    console.log("User ID:", userId);
+    console.log("Roles:", rolesToAdd.join(", "));
+
+    processedMessages.add(message.id);
+
+  } catch (error) {
+    console.error("[ERROR] Could not assign roles:");
+    console.error(error);
+  }
 }
 
-client.on("messageCreate", message => {
-  diagnoseAppyMessage(message, "messageCreate");
+// ==========================================
+// BOT EVENTS
+// ==========================================
+
+client.once("ready", () => {
+  console.log("-------------------------------------");
+  console.log("Appy License Bot is ONLINE!");
+  console.log("Logged in as:", client.user.tag);
+  console.log("Watching channel:", CHANNEL_ID);
+  console.log("-------------------------------------");
 });
 
-client.on("messageUpdate", (oldMessage, newMessage) => {
-  diagnoseAppyMessage(newMessage, "messageUpdate");
+// New messages
+client.on("messageCreate", async (message) => {
+  await processApplication(message, "messageCreate");
 });
 
-client.login(TOKEN);
+// Edited messages
+client.on("messageUpdate", async (oldMessage, newMessage) => {
+  try {
+    if (newMessage.partial) {
+      newMessage = await newMessage.fetch();
+    }
+
+    await processApplication(newMessage, "messageUpdate");
+
+  } catch (error) {
+    console.error("[ERROR] Message update failed:", error);
+  }
+});
+
+// ==========================================
+// LOGIN
+// ==========================================
+
+client.login(TOKEN).catch((error) => {
+  console.error("[ERROR] Discord login failed:", error);
+});
