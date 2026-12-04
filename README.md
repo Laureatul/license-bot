@@ -31,4 +31,9 @@ the answer to question 5 (`Licente detinute`), then assigns HS and/or Heli roles
 3. Add the environment variables from `.env.example` in Railway's Variables tab.
 4. Deploy and check the logs for `Logged in as ...` and `Watching Appy channel ...`.
 
+DISCORD_TOKEN=PASTE_YOUR_BOT_TOKEN_HERE
+APPY_CHANNEL_ID=""
+HS_ROLE_ID=""
+HELI_ROLE_ID=""
+
 Never commit `.env` or share your bot token.
